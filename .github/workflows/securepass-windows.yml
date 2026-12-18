@@ -1,0 +1,101 @@
+name: Build SecurePass Windows Installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "**"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Install PyInstaller
+        run: python -m pip install pyinstaller==6.17.0 pillow customtkinter==5.2.2
+      - name: Validate GUI source and imports
+        run: |
+          python -m py_compile app.py
+          python -c "import app; print('GUI modules imported successfully')"
+      - name: Render approved purple app icon
+        run: python make_icon.py
+      - name: Build console-free executable
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --collect-all customtkinter --add-data "SecurePass.ico;." --icon SecurePass.ico --name SecurePass app.py
+      - name: Verify executable icon and bundled ICO
+        shell: pwsh
+        run: |
+          if (!(Test-Path "SecurePass.ico")) { throw "Branded ICO was not generated" }
+          if (!(Test-Path "dist\SecurePass.exe")) { throw "Packaged EXE missing" }
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path "dist\SecurePass.exe").Path)
+          if ($null -eq $icon) { throw "EXE has no extractable icon" }
+          Write-Host "Branded icon bundled with SecurePass executable."
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
+          & $iscc "installer.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path "installer-output\SecurePass-Setup.exe")) { throw "Installer was not produced" }
+      # Authenticode signing requires a trusted code-signing certificate.
+      # Store base64-encoded PFX in WINDOWS_SIGN_PFX_B64 and its password
+      # in WINDOWS_SIGN_PFX_PASSWORD. Unsigned builds may trigger SmartScreen.
+      - name: Sign installer when certificate is configured
+        shell: pwsh
+        env:
+          SIGN_PFX: ${{ secrets.WINDOWS_SIGN_PFX_B64 }}
+          SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGN_PFX) -or [string]::IsNullOrWhiteSpace($env:SIGN_PASSWORD)) {
+            Write-Host "No signing certificate configured; installer remains unsigned."
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "securepass-signing.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX))
+            $signtool = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse |
+              Where-Object { $_.FullName -match 'x64' } |
+              Sort-Object FullName -Descending | Select-Object -First 1).FullName
+            if (!$signtool) { throw "signtool.exe not found" }
+            & $signtool sign /f $pfx /p $env:SIGN_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "installer-output\SecurePass-Setup.exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $signtool verify /pa "installer-output\SecurePass-Setup.exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            if (Test-Path $pfx) { Remove-Item -Force $pfx }
+          }
+      - name: Upload installer build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SecurePass-Installer
+          path: installer-output/SecurePass-Setup.exe
+          if-no-files-found: error
+      - name: Publish direct-download installer in GitHub Releases
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "securepass-v2.6.3"
+          $asset = "installer-output\SecurePass-Setup.exe"
+          gh release view $tag --repo ${{ github.repository }} *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $asset --clobber --repo ${{ github.repository }}
+          } else {
+            gh release create $tag $asset --title "SecurePass 2.6.3 — Windows Installer" --notes "Windows installer for SecurePass. Download SecurePass-Setup.exe and double-click to install, create shortcuts, and uninstall via Windows Settings. Runs without Python or a console." --latest=false --target "${{ github.sha }}" --repo ${{ github.repository }}
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
