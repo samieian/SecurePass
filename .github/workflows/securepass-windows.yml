@@ -90,12 +90,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "securepass-v2.6.5"
+          $tag = "securepass-v2.6.6"
           $asset = "installer-output\SecurePass-Setup.exe"
           gh release view $tag --repo ${{ github.repository }} *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $asset --clobber --repo ${{ github.repository }}
           } else {
-            gh release create $tag $asset --title "SecurePass 2.6.5 — Windows Installer" --notes "Windows installer for SecurePass. Download SecurePass-Setup.exe and double-click to install, create shortcuts, and uninstall via Windows Settings. Runs without Python or a console." --latest=false --target "${{ github.sha }}" --repo ${{ github.repository }}
+            gh release create $tag $asset --title "SecurePass 2.6.6 — Windows Installer" --notes "Windows installer for SecurePass. Download SecurePass-Setup.exe and double-click to install, create shortcuts, and uninstall via Windows Settings. Runs without Python or a console." --latest=false --target "${{ github.sha }}" --repo ${{ github.repository }}
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
