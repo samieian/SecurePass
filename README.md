@@ -1,11 +1,12 @@
 # SecurePass 🔐
 
 **A private, offline password generator for Windows.**  
-Developed by **Samieian** · Latest release: **2.6.5**
+Developed by **Samieian** · Latest release: **2.6.6**
 
 SecurePass generates cryptographically random passwords without storing or transmitting them. Its animated dark-purple desktop interface features rounded islands, smooth scrolling, a custom title bar, a password-strength estimate, and a branded lock icon.
 
 ## Features
+- Scroll stability fix: single mouse-wheel handler with immediate movement, no competing animations
 - Performance improvements: less UI redraw overhead, responsive scrolling, lower CPU usage while animations are enabled
 - Genuinely rounded outer Windows window corners, not only rounded internal cards
 - Dedicated sidebar credit: **Developed By Samieian**
