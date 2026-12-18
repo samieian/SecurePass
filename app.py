@@ -85,6 +85,61 @@ class SecurePassApp(ctk.CTk):
         self.bind("<Control-g>", lambda _event: self._generate())
         self.bind("<Control-c>", lambda _event: self._copy())
 
+    def _schedule_round_window(self, event=None):
+        """Debounce native corner updates during window resizing."""
+        if event is not None and event.widget is not self:
+            return
+        if not self._frameless:
+            return
+        if self._rounding_job is not None:
+            self.after_cancel(self._rounding_job)
+        self._rounding_job = self.after(48, self._round_window)
+
+    def _round_window(self):
+        """Round the entire Windows top-level HWND, not just its inner panels.
+
+        SetWindowRgn clips the outer borderless Tk window; its OS-owned region
+        gets replaced on size changes and cleared while maximized.
+        """
+        self._rounding_job = None
+        if not self._frameless or not self.winfo_exists():
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            gdi32 = ctypes.windll.gdi32
+            user32.GetParent.argtypes = [wintypes.HWND]
+            user32.GetParent.restype = wintypes.HWND
+            user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+            user32.GetWindowRect.restype = wintypes.BOOL
+            user32.SetWindowRgn.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.BOOL]
+            user32.SetWindowRgn.restype = ctypes.c_int
+            gdi32.CreateRoundRectRgn.argtypes = [
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                ctypes.c_int, ctypes.c_int]
+            gdi32.CreateRoundRectRgn.restype = ctypes.c_void_p
+            gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
+            gdi32.DeleteObject.restype = wintypes.BOOL
+            hwnd = user32.GetParent(self.winfo_id()) or self.winfo_id()
+            rect = wintypes.RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return
+            width = rect.right - rect.left
+            height = rect.bottom - rect.top
+            if width < 100 or height < 100:
+                return
+            if self._maximized:
+                user32.SetWindowRgn(hwnd, None, True)
+                return
+            region = gdi32.CreateRoundRectRgn(
+                0, 0, width + 1, height + 1, 50, 50)
+            if region and user32.SetWindowRgn(hwnd, region, True) == 0:
+                gdi32.DeleteObject(region)
+        except (OSError, AttributeError, ValueError):
+            # Keep the existing rounded interior UI if the OS call fails.
+            pass
+
     def _set_app_icon(self):
         """Set a real branded icon on the Tk window and taskbar."""
         base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -184,7 +239,13 @@ class SecurePassApp(ctk.CTk):
         self._lbl(sidebar, "●   OFFLINE & SECURE", 10, "green", "bold").pack(
             anchor="w", padx=23)
         self._lbl(sidebar, "No account · No tracking", 9, "muted").pack(
-            anchor="w", padx=23, pady=(8, 29))
+            anchor="w", padx=23, pady=(8, 13))
+        credit = ctk.CTkFrame(sidebar, corner_radius=15,
+                              fg_color=P["inner"], border_width=1,
+                              border_color=P["stroke"])
+        credit.pack(fill="x", padx=15, pady=(0, 23))
+        self._lbl(credit, "Developed By Samieian", 10,
+                  "purple", "bold").pack(padx=8, pady=11)
 
         main = ctk.CTkScrollableFrame(self.layout, corner_radius=29,
                                       fg_color=P["surface"],
