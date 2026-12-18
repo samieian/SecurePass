@@ -1,4 +1,4 @@
-"""SecurePass 2.6.5 — motion-rich floating-island password studio."""
+"""SecurePass 2.6.6 — motion-rich floating-island password studio."""
 from __future__ import annotations
 
 import math
@@ -40,7 +40,7 @@ class SecurePassApp(ctk.CTk):
         self._app_hicons = []
         self._icon_path = None
         self._set_app_icon()
-        self.title("SecurePass 2.6.5 | Password Studio")
+        self.title("SecurePass 2.6.6 | Password Studio")
         self.geometry("1020x790")
         self.minsize(890, 720)
         self.configure(fg_color=P["bg"])
@@ -443,7 +443,7 @@ class SecurePassApp(ctk.CTk):
         lock.pack(expand=True)
         logo = self._lbl(bar, "SecurePass", 14, weight="bold")
         logo.pack(side="left")
-        version = self._lbl(bar, "  2.6.5", 14, "purple", "bold")
+        version = self._lbl(bar, "  2.6.6", 14, "purple", "bold")
         version.pack(side="left")
         name = self._lbl(bar, "   │   Password Studio", 11, "muted")
         name.pack(side="left")
@@ -548,12 +548,21 @@ class SecurePassApp(ctk.CTk):
                   self._tween_widget(w, "border_color", P["stroke"]))
 
     def _setup_smooth_scroll(self):
-        """Animated wheel scrolling over the content panel, 60fps easing."""
+        """Install one immediate wheel handler, without competing callbacks.
+
+        CTkScrollableFrame 5.2.2 already registers its own global MouseWheel
+        callback. Registering another bind_all handler on top caused two
+        scroll operations for each wheel event, while a 24ms after() animation
+        kept fighting the built-in scrollbar position. Use exactly one handler
+        and move directly to the new canvas position.
+        """
         self._scroll_canvas = self.scroll_panel._parent_canvas
+        self.unbind_all("<MouseWheel>")
+        self.unbind_all("<Button-4>")
+        self.unbind_all("<Button-5>")
         self.bind_all("<MouseWheel>", self._mousewheel)
         self.bind_all("<Button-4>", self._mousewheel)
         self.bind_all("<Button-5>", self._mousewheel)
-        self._scroll_canvas.bind("<Configure>", self._sync_scroll, add="+")
 
     def _scroll_metrics(self):
         canvas = self._scroll_canvas
@@ -564,14 +573,6 @@ class SecurePassApp(ctk.CTk):
         available = max(0.0, total - canvas.winfo_height())
         return total, available
 
-    def _sync_scroll(self, _event=None):
-        total, available = self._scroll_metrics()
-        self._scroll_position = min(available, self._scroll_canvas.yview()[0] * total)
-        # Do not destroy the in-flight destination whenever a canvas
-        # configure event is emitted by a scrollbar or geometry update.
-        if self._scroll_animation_id is None:
-            self._scroll_target = self._scroll_position
-
     def _jump_scroll(self, pixels):
         total, available = self._scroll_metrics()
         self._scroll_position = min(available, max(0.0, pixels))
@@ -579,42 +580,26 @@ class SecurePassApp(ctk.CTk):
         self._scroll_canvas.yview_moveto(self._scroll_position / total)
 
     def _mousewheel(self, event):
+        """Direct, non-animated canvas scroll; one change per wheel event."""
         canvas = self._scroll_canvas
         x, y = event.x_root, event.y_root
         if not (canvas.winfo_rootx() <= x < canvas.winfo_rootx() + canvas.winfo_width()
                 and canvas.winfo_rooty() <= y < canvas.winfo_rooty() + canvas.winfo_height()):
             return
-        _total, available = self._scroll_metrics()
+        total, available = self._scroll_metrics()
         if available < 1:
             return "break"
         if getattr(event, "num", None) in (4, 5):
-            units = -1 if event.num == 4 else 1
+            units = -1.0 if event.num == 4 else 1.0
         else:
-            units = -event.delta / 120.0
+            units = -getattr(event, "delta", 0) / 120.0
         if not units:
             return "break"
-        # Preserve small trackpad deltas and accumulate wheel impulses.
-        if not self._animations_enabled:
-            self._jump_scroll(self._scroll_position + units * 82)
-            return "break"
-        self._scroll_target = min(available, max(0.0, self._scroll_target + units * 82))
-        if self._scroll_animation_id is None:
-            self._scroll_tick()
+        # Always read the current view, since the scrollbar can be dragged
+        # independently between wheel events. Preserve trackpad fractions.
+        current = canvas.yview()[0] * total
+        self._jump_scroll(current + units * 64.0)
         return "break"
-
-    def _scroll_tick(self):
-        self._scroll_animation_id = None
-        if not self.winfo_exists() or not self._animations_enabled:
-            return
-        total, available = self._scroll_metrics()
-        target = min(available, max(0.0, self._scroll_target))
-        delta = target - self._scroll_position
-        if abs(delta) < 0.65:
-            self._jump_scroll(target)
-            return
-        self._scroll_position += delta * 0.22
-        self._scroll_canvas.yview_moveto(self._scroll_position / total)
-        self._scroll_animation_id = self.after(24, self._scroll_tick)
 
     def _start_drag(self, event):
         if not self._maximized:
