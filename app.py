@@ -1,4 +1,4 @@
-"""SecurePass 2.6.4 — motion-rich floating-island password studio."""
+"""SecurePass 2.6.5 — motion-rich floating-island password studio."""
 from __future__ import annotations
 
 import math
@@ -40,7 +40,7 @@ class SecurePassApp(ctk.CTk):
         self._app_hicons = []
         self._icon_path = None
         self._set_app_icon()
-        self.title("SecurePass 2.6.4 | Password Studio")
+        self.title("SecurePass 2.6.5 | Password Studio")
         self.geometry("1020x790")
         self.minsize(890, 720)
         self.configure(fg_color=P["bg"])
@@ -70,6 +70,9 @@ class SecurePassApp(ctk.CTk):
         self._animations_enabled = True
         self._frameless = sys.platform == "win32"
         self._rounding_job = None
+        self._last_region_size = None
+        self._last_region_maximized = None
+        self._last_configured_size = None
         if self._frameless:
             self.overrideredirect(True)
             self.after(100, self._show_on_taskbar)
@@ -91,9 +94,15 @@ class SecurePassApp(ctk.CTk):
             return
         if not self._frameless:
             return
+        # Moving the window raises Configure too; only a changed size needs
+        # the relatively expensive GDI region and a Windows redraw.
+        dimensions = (self.winfo_width(), self.winfo_height(), self._maximized)
+        if dimensions == self._last_configured_size:
+            return
+        self._last_configured_size = dimensions
         if self._rounding_job is not None:
             self.after_cancel(self._rounding_job)
-        self._rounding_job = self.after(48, self._round_window)
+        self._rounding_job = self.after(110, self._round_window)
 
     def _round_window(self):
         """Round the entire Windows top-level HWND, not just its inner panels.
@@ -129,13 +138,22 @@ class SecurePassApp(ctk.CTk):
             height = rect.bottom - rect.top
             if width < 100 or height < 100:
                 return
+            if ((width, height) == self._last_region_size
+                    and self._maximized == self._last_region_maximized):
+                return
             if self._maximized:
                 user32.SetWindowRgn(hwnd, None, True)
+                self._last_region_size = (width, height)
+                self._last_region_maximized = True
                 return
             region = gdi32.CreateRoundRectRgn(
                 0, 0, width + 1, height + 1, 50, 50)
-            if region and user32.SetWindowRgn(hwnd, region, True) == 0:
-                gdi32.DeleteObject(region)
+            if region:
+                if user32.SetWindowRgn(hwnd, region, True):
+                    self._last_region_size = (width, height)
+                    self._last_region_maximized = False
+                else:
+                    gdi32.DeleteObject(region)
         except (OSError, AttributeError, ValueError):
             # Keep the existing rounded interior UI if the OS call fails.
             pass
@@ -425,7 +443,7 @@ class SecurePassApp(ctk.CTk):
         lock.pack(expand=True)
         logo = self._lbl(bar, "SecurePass", 14, weight="bold")
         logo.pack(side="left")
-        version = self._lbl(bar, "  2.6.4", 14, "purple", "bold")
+        version = self._lbl(bar, "  2.6.5", 14, "purple", "bold")
         version.pack(side="left")
         name = self._lbl(bar, "   │   Password Studio", 11, "muted")
         name.pack(side="left")
@@ -500,11 +518,11 @@ class SecurePassApp(ctk.CTk):
             self._tweens.pop(key, None)
             if not widget.winfo_exists():
                 return
-            easing = 1 - (1 - i / 10) ** 3
+            easing = 1 - (1 - i / 6) ** 3
             color = self._mix_color(source_hex, target_hex, easing)
             widget.configure(**{option: color})
-            if i < 10:
-                self._tweens[key] = self.after(16, lambda: frame(i + 1))
+            if i < 6:
+                self._tweens[key] = self.after(25, lambda: frame(i + 1))
             else:
                 widget.configure(**{option: target})
         frame(0)
@@ -549,7 +567,10 @@ class SecurePassApp(ctk.CTk):
     def _sync_scroll(self, _event=None):
         total, available = self._scroll_metrics()
         self._scroll_position = min(available, self._scroll_canvas.yview()[0] * total)
-        self._scroll_target = self._scroll_position
+        # Do not destroy the in-flight destination whenever a canvas
+        # configure event is emitted by a scrollbar or geometry update.
+        if self._scroll_animation_id is None:
+            self._scroll_target = self._scroll_position
 
     def _jump_scroll(self, pixels):
         total, available = self._scroll_metrics()
@@ -593,7 +614,7 @@ class SecurePassApp(ctk.CTk):
             return
         self._scroll_position += delta * 0.22
         self._scroll_canvas.yview_moveto(self._scroll_position / total)
-        self._scroll_animation_id = self.after(16, self._scroll_tick)
+        self._scroll_animation_id = self.after(24, self._scroll_tick)
 
     def _start_drag(self, event):
         if not self._maximized:
@@ -615,7 +636,8 @@ class SecurePassApp(ctk.CTk):
             self.geometry(f"{self.winfo_screenwidth()}x"
                           f"{self.winfo_screenheight()}+0+0")
             self._maximized = True
-        self.after(45, self._round_window)
+        self._last_configured_size = None
+        self.after(110, self._round_window)
 
     def _minimize(self):
         self.overrideredirect(False)
@@ -751,7 +773,7 @@ class SecurePassApp(ctk.CTk):
             self._meter_current = self._meter_target
         self.meter.set(self._meter_current)
         if self._meter_current != self._meter_target:
-            self._meter_animation_id = self.after(16, self._animate_meter)
+            self._meter_animation_id = self.after(28, self._animate_meter)
 
     def _animate_glow(self):
         if self._glow_animation_id is not None:
@@ -767,7 +789,7 @@ class SecurePassApp(ctk.CTk):
             self.password_card.configure(
                 border_color=self._mix_color(P["stroke"], P["purple"], t))
             if step < 28:
-                self._glow_animation_id = self.after(21, lambda: frame(step + 1))
+                self._glow_animation_id = self.after(33, lambda: frame(step + 1))
             else:
                 self._glow_animation_id = None
         frame(0)
@@ -789,7 +811,7 @@ class SecurePassApp(ctk.CTk):
             border_color=self._mix_color(P["stroke"], "#8263C5", t * 0.55))
         if step < 32:
             self._intro_animation_id = self.after(
-                25, lambda: self._intro_tick(step + 1))
+                35, lambda: self._intro_tick(step + 1))
         else:
             self.password_card.configure(border_color=P["stroke"])
 
@@ -798,11 +820,11 @@ class SecurePassApp(ctk.CTk):
         if not self.winfo_exists() or not self._animations_enabled:
             return
         # Soft two-second glow: animate only the security indicator color.
-        self._pulse_step = (getattr(self, "_pulse_step", 0) + 1) % 70
-        t = 0.5 + 0.5 * math.sin(2 * math.pi * self._pulse_step / 70)
+        self._pulse_step = (getattr(self, "_pulse_step", 0) + 1) % 20
+        t = 0.5 + 0.5 * math.sin(2 * math.pi * self._pulse_step / 20)
         color = self._mix_color("#448B79", P["green"], t)
         self.indicator.configure(text_color=color)
-        self._indicator_animation_id = self.after(34, self._pulse_indicator)
+        self._indicator_animation_id = self.after(120, self._pulse_indicator)
 
     def _toggle_motion(self):
         self._animations_enabled = bool(self.motion_switch.get())
