@@ -1,4 +1,4 @@
-"""SecurePass 2.6.3 — motion-rich floating-island password studio."""
+"""SecurePass 2.6.4 — motion-rich floating-island password studio."""
 from __future__ import annotations
 
 import math
@@ -40,7 +40,7 @@ class SecurePassApp(ctk.CTk):
         self._app_hicons = []
         self._icon_path = None
         self._set_app_icon()
-        self.title("SecurePass 2.6.3 | Password Studio")
+        self.title("SecurePass 2.6.4 | Password Studio")
         self.geometry("1020x790")
         self.minsize(890, 720)
         self.configure(fg_color=P["bg"])
@@ -69,10 +69,13 @@ class SecurePassApp(ctk.CTk):
         self._reveal_step = 0
         self._animations_enabled = True
         self._frameless = sys.platform == "win32"
+        self._rounding_job = None
         if self._frameless:
             self.overrideredirect(True)
             self.after(100, self._show_on_taskbar)
             self.after(140, self._apply_native_window_icons)
+            self.after(160, self._round_window)
+            self.bind("<Configure>", self._schedule_round_window, add="+")
         self._build()
         self._setup_smooth_scroll()
         self._generate()
@@ -361,7 +364,7 @@ class SecurePassApp(ctk.CTk):
         lock.pack(expand=True)
         logo = self._lbl(bar, "SecurePass", 14, weight="bold")
         logo.pack(side="left")
-        version = self._lbl(bar, "  2.6.3", 14, "purple", "bold")
+        version = self._lbl(bar, "  2.6.4", 14, "purple", "bold")
         version.pack(side="left")
         name = self._lbl(bar, "   │   Password Studio", 11, "muted")
         name.pack(side="left")
@@ -551,6 +554,7 @@ class SecurePassApp(ctk.CTk):
             self.geometry(f"{self.winfo_screenwidth()}x"
                           f"{self.winfo_screenheight()}+0+0")
             self._maximized = True
+        self.after(45, self._round_window)
 
     def _minimize(self):
         self.overrideredirect(False)
@@ -561,6 +565,7 @@ class SecurePassApp(ctk.CTk):
         if self.state() == "normal" and self._frameless:
             self.after(10, lambda: self.overrideredirect(True))
             self.after(30, self._apply_native_window_icons)
+            self.after(60, self._round_window)
             self.unbind("<Map>")
 
     def _show_on_taskbar(self):
@@ -776,6 +781,9 @@ class SecurePassApp(ctk.CTk):
             self.generate_button.configure(text="✦   GENERATE PASSWORD")
 
     def _quit(self):
+        if self._rounding_job is not None:
+            self.after_cancel(self._rounding_job)
+            self._rounding_job = None
         for tween in list(self._tweens.values()):
             self.after_cancel(tween)
         self._tweens.clear()
