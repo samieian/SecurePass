@@ -1,162 +1,69 @@
-"""SecurePass 2.6.6 — motion-rich floating-island password studio."""
-from __future__ import annotations
-
+"""SecurePass desktop UI. All session state lives in memory."""
+import ctypes
 import math
 import os
 import sys
 import tkinter as tk
 
-from PIL import Image, ImageDraw
-
-import customtkinter as ctk
-
 from password_generator import CHARACTER_GROUPS, MAX_LENGTH, MIN_LENGTH, generate_password
 
-ctk.set_appearance_mode("dark")
-ctk.set_default_color_theme("blue")
+VERSION = "3.0.0"
+DARK = ("#0d0e15", "#171922", "#242634", "#343646", "#f6f6ff", "#a8acbf",
+        "#bda5ff", "#291857", "#65e5bd")
+LIGHT = ("#f1f2fa", "#ffffff", "#eeeef8", "#dcddec", "#1b1930", "#585c74",
+         "#6236c6", "#ffffff", "#047956")
+PRESETS = {"Standard": (15, "1111"), "Letters + digits": (15, "1110"),
+           "Digits only": (10, "0010")}
 
-P = {
-    "bg": "#090A16", "surface": "#111126", "island": "#1B1936",
-    "inner": "#242142", "stroke": "#3A315A", "title": "#17142F",
-    "text": "#FAF7FF", "muted": "#ABA2C6", "purple": "#B89AFF",
-    "purple_hover": "#D2B9FF", "green": "#54E5BA",
-    "yellow": "#FFD48A", "red": "#FF8DAB",
-}
 
-class SecurePassApp(ctk.CTk):
-    """Self-contained desktop UI. Passwords are never stored or transmitted."""
+def mix(a, b, t):
+    return "#" + "".join(f"{round(int(a[i:i+2],16)*(1-t)+int(b[i:i+2],16)*t):02x}"
+                         for i in (1, 3, 5))
 
+
+class SecurePassApp(tk.Tk):
     def __init__(self):
-        # Give Windows one stable application identity before the first window
-        # is created, so the taskbar icon is not repeatedly regrouped.
         if sys.platform == "win32":
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "Samieian.SecurePass.Desktop")
             try:
-                import ctypes
-                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                    "Samieian.SecurePass.Desktop")
-            except (OSError, AttributeError):
+                ctypes.windll.user32.SetProcessDPIAware()
+            except AttributeError:
                 pass
         super().__init__()
-        self._app_hicons = []
-        self._icon_path = None
+        self.title(f"SecurePass  {VERSION}")
         self._set_app_icon()
-        self.title("SecurePass 2.6.6 | Password Studio")
-        self.geometry("1020x790")
-        self.minsize(890, 720)
-        self.configure(fg_color=P["bg"])
-        self.length = tk.IntVar(value=15)
-        self.options = {name: tk.BooleanVar(value=True) for name in CHARACTER_GROUPS}
-        self.password = tk.StringVar()
-        self.status = tk.StringVar(value="Private mode active · No passwords are saved.")
-        self.visible = True
-        self._drag_offset = None
-        self._restore_geometry = None
-        self._maximized = False
-        self._clear_clipboard_id = None
-        self._meter_animation_id = None
-        self._intro_animation_id = None
-        self._glow_animation_id = None
-        self._indicator_animation_id = None
-        self._password_animation_id = None
-        self._scroll_animation_id = None
-        self._scroll_target = 0.0
-        self._scroll_position = 0.0
-        self._tweens = {}
-        self._titlebar_images = []
-        self._meter_current = 0.0
-        self._meter_target = 0.0
-        self._generated_value = ""
-        self._reveal_step = 0
-        self._animations_enabled = True
-        self._frameless = sys.platform == "win32"
-        self._rounding_job = None
-        self._last_region_size = None
-        self._last_region_maximized = None
-        self._last_configured_size = None
-        if self._frameless:
-            self.overrideredirect(True)
-            self.after(100, self._show_on_taskbar)
-            self.after(140, self._apply_native_window_icons)
-            self.after(160, self._round_window)
-            self.bind("<Configure>", self._schedule_round_window, add="+")
-        self._build()
-        self._setup_smooth_scroll()
-        self._generate()
-        self.after(120, self._intro)
-        self.after(850, self._pulse_indicator)
-        self.protocol("WM_DELETE_WINDOW", self._quit)
-        self.bind("<Control-g>", lambda _event: self._generate())
-        self.bind("<Control-c>", lambda _event: self._copy())
-
-    def _schedule_round_window(self, event=None):
-        """Debounce native corner updates during window resizing."""
-        if event is not None and event.widget is not self:
-            return
-        if not self._frameless:
-            return
-        # Moving the window raises Configure too; only a changed size needs
-        # the relatively expensive GDI region and a Windows redraw.
-        dimensions = (self.winfo_width(), self.winfo_height(), self._maximized)
-        if dimensions == self._last_configured_size:
-            return
-        self._last_configured_size = dimensions
-        if self._rounding_job is not None:
-            self.after_cancel(self._rounding_job)
-        self._rounding_job = self.after(110, self._round_window)
-
-    def _round_window(self):
-        """Round the entire Windows top-level HWND, not just its inner panels.
-
-        SetWindowRgn clips the outer borderless Tk window; its OS-owned region
-        gets replaced on size changes and cleared while maximized.
-        """
-        self._rounding_job = None
-        if not self._frameless or not self.winfo_exists():
-            return
-        try:
-            import ctypes
-            from ctypes import wintypes
-            user32 = ctypes.windll.user32
-            gdi32 = ctypes.windll.gdi32
-            user32.GetParent.argtypes = [wintypes.HWND]
-            user32.GetParent.restype = wintypes.HWND
-            user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
-            user32.GetWindowRect.restype = wintypes.BOOL
-            user32.SetWindowRgn.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.BOOL]
-            user32.SetWindowRgn.restype = ctypes.c_int
-            gdi32.CreateRoundRectRgn.argtypes = [
-                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                ctypes.c_int, ctypes.c_int]
-            gdi32.CreateRoundRectRgn.restype = ctypes.c_void_p
-            gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
-            gdi32.DeleteObject.restype = wintypes.BOOL
-            hwnd = user32.GetParent(self.winfo_id()) or self.winfo_id()
-            rect = wintypes.RECT()
-            if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-                return
-            width = rect.right - rect.left
-            height = rect.bottom - rect.top
-            if width < 100 or height < 100:
-                return
-            if ((width, height) == self._last_region_size
-                    and self._maximized == self._last_region_maximized):
-                return
-            if self._maximized:
-                user32.SetWindowRgn(hwnd, None, True)
-                self._last_region_size = (width, height)
-                self._last_region_maximized = True
-                return
-            region = gdi32.CreateRoundRectRgn(
-                0, 0, width + 1, height + 1, 50, 50)
-            if region:
-                if user32.SetWindowRgn(hwnd, region, True):
-                    self._last_region_size = (width, height)
-                    self._last_region_maximized = False
-                else:
-                    gdi32.DeleteObject(region)
-        except (OSError, AttributeError, ValueError):
-            # Keep the existing rounded interior UI if the OS call fails.
-            pass
+        self.after_idle(self._apply_native_window_icons)
+        dpi = min(self.winfo_fpixels("1i") / 96, self.winfo_screenheight() / 805,
+                  self.winfo_screenwidth() / 1040)
+        self.geometry(f"{int(960*dpi)}x{int(684*dpi)}")
+        self.minsize(680, 490)
+        self.canvas = tk.Canvas(self, bg=DARK[0], highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.length = MAX_LENGTH
+        self.groups = dict.fromkeys(CHARACTER_GROUPS, True)
+        self.light = self.hidden = False
+        self.motion = True
+        self.clip_timer = self.notice_timer = self.frame = None
+        self.clip_seq = None
+        self.seconds = 0
+        self.notice = ""
+        self.hover = self.focus_index = -1
+        self.targets = []
+        self.canvas.bind("<Configure>", self.draw)
+        self.canvas.bind("<Motion>", self.point)
+        self.canvas.bind("<Leave>", self.point)
+        self.canvas.bind("<Button-1>", self.click)
+        self.bind("<Control-g>", lambda e: self.generate())
+        self.bind("<Control-c>", lambda e: self.copy())
+        self.bind("<Control-h>", lambda e: self.toggle("hidden"))
+        self.bind("<Escape>", lambda e: self.conceal())
+        self.bind("<Tab>", self.navigate)
+        self.bind("<Shift-Tab>", self.navigate)
+        for key in ("<Return>", "<space>"):
+            self.bind(key, self.activate)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.generate(animate=False)
 
     def _set_app_icon(self):
         """Set a real branded icon on the Tk window and taskbar."""
@@ -170,23 +77,10 @@ class SecurePassApp(ctk.CTk):
                 self.iconbitmap(default=self._icon_path)
             except tk.TclError:
                 pass
-        try:
-            from PIL import ImageTk
-            with Image.open(self._icon_path) as source:
-                source.load()
-                bitmap = source.convert("RGBA")
-            # Hold a strong reference: Tk will otherwise show its fallback icon.
-            self._icon_photo = ImageTk.PhotoImage(bitmap, master=self)
-            self.iconphoto(True, self._icon_photo)
-        except (OSError, tk.TclError, ValueError):
-            pass
-
     def _apply_native_window_icons(self):
         """Set ICON_SMALL and ICON_BIG on actual Windows HWNDs.
 
-        A frameless Tk window has a wrapper HWND in addition to the child
-        widget HWND. WM_SETICON is applied to both to prevent the Windows
-        taskbar reverting to the generic Python/Tk icon after pinning.
+        Keep the bundled icon on both the Tk child and Windows wrapper.
         """
         if sys.platform != "win32" or not self._icon_path:
             return
@@ -213,6 +107,7 @@ class SecurePassApp(ctk.CTk):
             # Handles are owned by this app until exit.
             self._app_hicons = [icon for icon in (small, big) if icon]
             child = wintypes.HWND(self.winfo_id())
+            user32.GetParent.restype = wintypes.HWND
             wrapper = user32.GetParent(child)
             for hwnd in (child, wrapper):
                 if hwnd:
@@ -223,655 +118,264 @@ class SecurePassApp(ctk.CTk):
         except (OSError, AttributeError, ValueError):
             pass
 
-    def _lbl(self, parent, text, size=12, color="text", weight="normal", **kwargs):
-        return ctk.CTkLabel(parent, text=text, text_color=P.get(color, color),
-                            font=ctk.CTkFont(family="Segoe UI", size=size,
-                                             weight=weight), **kwargs)
-
-    def _build(self):
-        self.chrome = ctk.CTkFrame(self, fg_color="transparent")
-        self.chrome.pack(fill="both", expand=True, padx=13, pady=12)
-        if self._frameless:
-            self._titlebar(self.chrome)
-
-        self.layout = ctk.CTkFrame(self.chrome, fg_color="transparent")
-        self.layout.pack(fill="both", expand=True, pady=(12, 0))
-
-        sidebar = ctk.CTkFrame(self.layout, width=212, corner_radius=25,
-                               fg_color=P["surface"], border_width=1,
-                               border_color=P["stroke"])
-        sidebar.pack(side="left", fill="y", padx=(0, 15))
-        sidebar.pack_propagate(False)
-
-        self._lbl(sidebar, "◈  SECUREPASS", 17, weight="bold").pack(
-            anchor="w", padx=23, pady=(31, 4))
-        self._lbl(sidebar, "PASSWORD STUDIO", 9, "purple", "bold").pack(
-            anchor="w", padx=25)
-        ctk.CTkFrame(sidebar, height=2, fg_color=P["stroke"]).pack(
-            fill="x", padx=22, pady=(27, 24))
-        self._nav(sidebar, "◉   Generator", selected=True)
-        self._nav(sidebar, "◇   Privacy by design", selected=False)
-        ctk.CTkFrame(sidebar, fg_color="transparent").pack(expand=True)
-        ctk.CTkFrame(sidebar, width=166, height=1,
-                     fg_color=P["stroke"]).pack(pady=(0, 19))
-        self._lbl(sidebar, "●   OFFLINE & SECURE", 10, "green", "bold").pack(
-            anchor="w", padx=23)
-        self._lbl(sidebar, "No account · No tracking", 9, "muted").pack(
-            anchor="w", padx=23, pady=(8, 13))
-        credit = ctk.CTkFrame(sidebar, corner_radius=15,
-                              fg_color=P["inner"], border_width=1,
-                              border_color=P["stroke"])
-        credit.pack(fill="x", padx=15, pady=(0, 23))
-        self._lbl(credit, "Developed By Samieian", 10,
-                  "purple", "bold").pack(padx=8, pady=11)
-
-        main = ctk.CTkScrollableFrame(self.layout, corner_radius=29,
-                                      fg_color=P["surface"],
-                                      border_width=1, border_color=P["stroke"],
-                                      scrollbar_button_color=P["stroke"],
-                                      scrollbar_button_hover_color=P["purple"])
-        main.pack(fill="both", expand=True)
-        self.scroll_panel = main
-        content = ctk.CTkFrame(main, fg_color="transparent")
-        content.pack(fill="both", expand=True, padx=27, pady=25)
-
-        top = ctk.CTkFrame(content, fg_color="transparent")
-        top.pack(fill="x")
-        self._lbl(top, "SECURITY  /  GENERATOR", 10, "purple", "bold").pack(
-            side="left")
-        badge = ctk.CTkFrame(top, fg_color=P["inner"], corner_radius=50)
-        badge.pack(side="right")
-        self.indicator = self._lbl(badge, "●  PRIVATE SESSION", 10, "green", "bold")
-        self.indicator.pack(padx=14, pady=7)
-        self._lbl(content, "Your password. Your control.", 26,
-                  weight="bold").pack(anchor="w", pady=(13, 4))
-        self._lbl(content, "Generate strong passwords locally — no cloud, no history.",
-                  11, "muted").pack(anchor="w", pady=(0, 21))
-
-        card = self._island(content)
-        self._lbl(card, "GENERATED PASSWORD", 10, "muted", "bold").pack(
-            anchor="w", padx=21, pady=(19, 7))
-        password_row = ctk.CTkFrame(card, fg_color="transparent")
-        password_row.pack(fill="x", padx=18, pady=(0, 12))
-        self.output = ctk.CTkEntry(password_row, textvariable=self.password,
-                                    height=55, corner_radius=15,
-                                    fg_color=P["inner"], border_width=0,
-                                    text_color=P["text"], show="",
-                                    font=ctk.CTkFont(family="Consolas", size=22,
-                                                     weight="bold"))
-        self.output.pack(side="left", fill="x", expand=True)
-        self.output.configure(state="readonly")
-        self.eye = ctk.CTkButton(password_row, text="HIDE", width=70, height=48,
-                                  corner_radius=14, command=self._toggle_visibility,
-                                  fg_color=P["inner"], hover_color=P["stroke"],
-                                  text_color=P["text"])
-        self.eye.pack(side="left", padx=(10, 0))
-        self._bind_button_motion(self.eye, P["inner"], "#4C3D70")
-        strength = ctk.CTkFrame(card, fg_color="transparent")
-        strength.pack(fill="x", padx=21, pady=(0, 6))
-        self._lbl(strength, "Estimated strength", 11, "muted").pack(side="left")
-        self.strength = self._lbl(strength, "...", 11, "green", "bold")
-        self.strength.pack(side="right")
-        self.password_card = card
-        self.meter = ctk.CTkProgressBar(card, height=8, corner_radius=6,
-                                        progress_color=P["green"],
-                                        fg_color=P["stroke"])
-        self.meter.pack(fill="x", padx=21, pady=(0, 21))
-        self.meter.set(0)
-
-        settings = self._island(content, pady=(16, 0))
-        head = ctk.CTkFrame(settings, fg_color="transparent")
-        head.pack(fill="x", padx=21, pady=(18, 8))
-        self._lbl(head, "Password length", 13, weight="bold").pack(side="left")
-        chip = ctk.CTkFrame(head, fg_color=P["inner"], corner_radius=12)
-        chip.pack(side="right")
-        self._lbl(chip, "", 15, "purple", "bold",
-                  textvariable=self.length).pack(padx=17, pady=7)
-        self.slider = ctk.CTkSlider(settings, from_=MIN_LENGTH, to=MAX_LENGTH,
-                                     number_of_steps=5,
-                                     command=self._on_length,
-                                     button_color=P["purple"],
-                                     button_hover_color=P["purple_hover"],
-                                     progress_color=P["purple"],
-                                     fg_color=P["stroke"], height=20)
-        self.slider.set(15)
-        self.slider.pack(fill="x", padx=24, pady=10)
-        limits = ctk.CTkFrame(settings, fg_color="transparent")
-        limits.pack(fill="x", padx=24)
-        self._lbl(limits, "10 characters", 10, "muted").pack(side="left")
-        self._lbl(limits, "15 characters", 10, "muted").pack(side="right")
-        ctk.CTkFrame(settings, height=1, fg_color=P["stroke"]).pack(
-            fill="x", padx=21, pady=(19, 13))
-        self._lbl(settings, "Include characters", 13, weight="bold").pack(
-            anchor="w", padx=21, pady=(0, 9))
-
-        grid = ctk.CTkFrame(settings, fg_color="transparent")
-        grid.pack(fill="x", padx=17, pady=(0, 18))
-        groups = (
-            ("lowercase", "Lowercase letters", "a–z"),
-            ("uppercase", "Uppercase letters", "A–Z"),
-            ("digits", "Numbers", "0–9"),
-            ("symbols", "Special symbols", "! @ #"),
-        )
-        for n, (key, title, detail) in enumerate(groups):
-            box = ctk.CTkFrame(grid, corner_radius=15, fg_color=P["inner"])
-            box.grid(row=n // 2, column=n % 2, sticky="ew", padx=4, pady=4)
-            toggle = ctk.CTkCheckBox(
-                box, text=title, variable=self.options[key],
-                command=self._update_meter, checkbox_width=20,
-                checkbox_height=20, corner_radius=6,
-                fg_color=P["purple"], hover_color=P["purple_hover"],
-                border_color=P["stroke"], text_color=P["text"],
-                font=ctk.CTkFont("Segoe UI", 11))
-            toggle.pack(side="left", padx=12, pady=14)
-            self._bind_option_hover(box)
-            self._lbl(box, detail, 10, "muted").pack(side="right", padx=12)
-        grid.columnconfigure(0, weight=1, uniform="cols")
-        grid.columnconfigure(1, weight=1, uniform="cols")
-
-        actions = ctk.CTkFrame(content, fg_color="transparent")
-        actions.pack(fill="x", pady=(17, 0))
-        self.generate_button = ctk.CTkButton(actions, text="✦   GENERATE PASSWORD",
-                      height=53, corner_radius=17, command=self._generate,
-                      fg_color=P["purple"], hover_color=P["purple_hover"],
-                      text_color="#1E1535",
-                      font=ctk.CTkFont("Segoe UI", 12, "bold"))
-        self.generate_button.pack(side="left", fill="x", expand=True)
-        self._bind_button_motion(self.generate_button, P["purple"], "#DBC6FF")
-        self.copy_button = ctk.CTkButton(actions, text="COPY", width=115, height=53,
-                      corner_radius=17, command=self._copy,
-                      fg_color=P["inner"], hover_color=P["stroke"],
-                      text_color=P["text"],
-                      font=ctk.CTkFont("Segoe UI", 12, "bold"))
-        self.copy_button.pack(side="left", padx=(10, 0))
-        self._bind_button_motion(self.copy_button, P["inner"], "#4C3D70")
-        self._lbl(content, "", 10, "muted", textvariable=self.status,
-                  wraplength=600).pack(anchor="w", pady=(13, 0))
-        footer = ctk.CTkFrame(content, fg_color="transparent")
-        footer.pack(fill="x", pady=(8, 8))
-        self._lbl(footer, "Ctrl+G: Generate    ·    Ctrl+C: Copy",
-                  10, "muted").pack(side="left")
-        self.motion_switch = ctk.CTkSwitch(
-            footer, text="Motion", width=42, height=20, switch_width=34,
-            switch_height=18, font=ctk.CTkFont("Segoe UI", 10),
-            text_color=P["muted"], fg_color=P["stroke"],
-            progress_color=P["purple"], button_color=P["text"],
-            command=self._toggle_motion)
-        self.motion_switch.select()
-        self.motion_switch.pack(side="right")
-
-    def _island(self, parent, pady=0):
-        island = ctk.CTkFrame(parent, corner_radius=29,
-                              fg_color=P["island"], border_width=1,
-                              border_color=P["stroke"])
-        island.pack(fill="x", pady=pady)
-        self._bind_card_hover(island)
-        return island
-
-    def _nav(self, parent, title, selected=False):
-        frame = ctk.CTkFrame(parent, corner_radius=18,
-                             fg_color=P["inner"] if selected else "transparent")
-        frame.pack(fill="x", padx=15, pady=4)
-        self._lbl(frame, title, 11, "purple" if selected else "muted",
-                  "bold" if selected else "normal").pack(
-                      anchor="w", padx=13, pady=14)
-
-    def _titlebar(self, parent):
-        bar = ctk.CTkFrame(parent, height=59, corner_radius=23,
-                            fg_color=P["title"], border_width=1,
-                            border_color=P["stroke"])
-        bar.pack(fill="x")
-        bar.pack_propagate(False)
-        icon = ctk.CTkFrame(bar, width=36, height=36, corner_radius=12,
-                             fg_color=P["inner"])
-        icon.pack(side="left", padx=(15, 11))
-        icon.pack_propagate(False)
-        # Crisp, rounded vector lock — stays sharp at high DPI.
-        brand_image = Image.new("RGBA", (112, 112))
-        draw = ImageDraw.Draw(brand_image)
-        draw.arc((31, 12, 81, 77), 180, 360, fill="#C5A5FF", width=11)
-        draw.line((31, 44, 31, 69), fill="#C5A5FF", width=11)
-        draw.line((81, 44, 81, 69), fill="#C5A5FF", width=11)
-        draw.rounded_rectangle((20, 56, 92, 99), radius=13,
-                               fill="#3D2B68", outline="#C5A5FF", width=6)
-        draw.ellipse((50, 70, 62, 82), fill="#EDE3FF")
-        draw.rounded_rectangle((54, 80, 58, 90), radius=2,
-                               fill="#EDE3FF")
-        self._brand_image = ctk.CTkImage(
-            light_image=brand_image, dark_image=brand_image, size=(29, 29))
-        lock = ctk.CTkLabel(icon, text="", image=self._brand_image)
-        lock.pack(expand=True)
-        logo = self._lbl(bar, "SecurePass", 14, weight="bold")
-        logo.pack(side="left")
-        version = self._lbl(bar, "  2.6.6", 14, "purple", "bold")
-        version.pack(side="left")
-        name = self._lbl(bar, "   │   Password Studio", 11, "muted")
-        name.pack(side="left")
-        controls = ctk.CTkFrame(bar, fg_color="transparent")
-        controls.pack(side="right", padx=11)
-        # Native-like vector window controls avoid the inconsistent font glyphs.
-        for kind, action in (
-            ("minimize", self._minimize),
-            ("maximize", self._toggle_maximize),
-            ("close", self._quit),
-        ):
-            self._window_control(controls, kind, action)
-        for widget in (bar, icon, lock, logo, version, name):
-            widget.bind("<ButtonPress-1>", self._start_drag)
-            widget.bind("<B1-Motion>", self._drag)
-            widget.bind("<Double-Button-1>", lambda _e: self._toggle_maximize())
-
-    def _window_icon(self, kind):
-        """Generate antialiased vector controls instead of font-dependent symbols."""
-        factor = 4
-        size = 23
-        image = Image.new("RGBA", (size * factor, size * factor))
-        draw = ImageDraw.Draw(image)
-        xy = lambda a: round(a * factor)
-        white = (241, 230, 255, 255)
-        thick = 2 * factor
-        if kind == "minimize":
-            draw.line((xy(6), xy(12), xy(17), xy(12)), fill=white, width=thick)
-        elif kind == "maximize":
-            draw.rounded_rectangle((xy(6), xy(6), xy(17), xy(17)),
-                                   radius=xy(2), outline=white, width=thick)
-        else:
-            draw.line((xy(7), xy(7), xy(16), xy(16)), fill=white, width=thick)
-            draw.line((xy(16), xy(7), xy(7), xy(16)), fill=white, width=thick)
-        return ctk.CTkImage(light_image=image, dark_image=image,
-                            size=(size, size))
-
-    def _window_control(self, parent, kind, command):
-        """Completely rounded, minimal window controls with eased hover."""
-        glyph = self._window_icon(kind)
-        self._titlebar_images.append(glyph)
-        control = ctk.CTkButton(
-            parent, text="", image=glyph, width=40, height=40,
-            corner_radius=20, fg_color=P["title"], hover=False,
-            command=command, border_width=0)
-        control.pack(side="left", padx=3)
-        # Restore the original titlebar control hover animations;
-        # the user's issue is the app/taskbar icon, not these controls.
-        shade = "#973D69" if kind == "close" else "#493765"
-        control.bind("<Enter>", lambda _event, widget=control, target=shade:
-                     self._tween_widget(widget, "fg_color", target))
-        control.bind("<Leave>", lambda _event, widget=control:
-                     self._tween_widget(widget, "fg_color", P["title"]))
-        return control
-
-    def _tween_widget(self, widget, option, target):
-        if not widget.winfo_exists():
-            return
-        key = (id(widget), option)
-        pending = self._tweens.pop(key, None)
-        if pending is not None:
-            self.after_cancel(pending)
-        source = widget.cget(option)
-        # CustomTkinter allows transparent foreground colors; tween actual
-        # shades and restore the transparent endpoint when done.
-        source_hex = P["surface"] if source == "transparent" else source
-        target_hex = P["surface"] if target == "transparent" else target
-        if not self._animations_enabled:
-            widget.configure(**{option: target})
-            return
-        def frame(i):
-            self._tweens.pop(key, None)
-            if not widget.winfo_exists():
-                return
-            easing = 1 - (1 - i / 6) ** 3
-            color = self._mix_color(source_hex, target_hex, easing)
-            widget.configure(**{option: color})
-            if i < 6:
-                self._tweens[key] = self.after(25, lambda: frame(i + 1))
-            else:
-                widget.configure(**{option: target})
-        frame(0)
-
-    def _bind_button_motion(self, widget, base, bright):
-        """Continuous rounded-button color easing on pointer hover."""
-        widget.configure(hover=False)
-        widget.bind("<Enter>", lambda _event:
-                    self._tween_widget(widget, "fg_color", bright))
-        widget.bind("<Leave>", lambda _event:
-                    self._tween_widget(widget, "fg_color", base))
-
-    def _bind_option_hover(self, box):
-        box.bind("<Enter>", lambda _event:
-                 self._tween_widget(box, "fg_color", "#383052"))
-        box.bind("<Leave>", lambda _event:
-                 self._tween_widget(box, "fg_color", P["inner"]))
-
-    def _bind_card_hover(self, card):
-        card.bind("<Enter>", lambda _event, w=card:
-                  self._tween_widget(w, "border_color", "#7362A2"))
-        card.bind("<Leave>", lambda _event, w=card:
-                  self._tween_widget(w, "border_color", P["stroke"]))
-
-    def _setup_smooth_scroll(self):
-        """Install one immediate wheel handler, without competing callbacks.
-
-        CTkScrollableFrame 5.2.2 already registers its own global MouseWheel
-        callback. Registering another bind_all handler on top caused two
-        scroll operations for each wheel event, while a 24ms after() animation
-        kept fighting the built-in scrollbar position. Use exactly one handler
-        and move directly to the new canvas position.
-        """
-        self._scroll_canvas = self.scroll_panel._parent_canvas
-        self.unbind_all("<MouseWheel>")
-        self.unbind_all("<Button-4>")
-        self.unbind_all("<Button-5>")
-        self.bind_all("<MouseWheel>", self._mousewheel)
-        self.bind_all("<Button-4>", self._mousewheel)
-        self.bind_all("<Button-5>", self._mousewheel)
-
-    def _scroll_metrics(self):
-        canvas = self._scroll_canvas
-        bounds = canvas.bbox("all")
-        if not bounds:
-            return 1.0, 0.0
-        total = max(1.0, float(bounds[3] - bounds[1]))
-        available = max(0.0, total - canvas.winfo_height())
-        return total, available
-
-    def _jump_scroll(self, pixels):
-        total, available = self._scroll_metrics()
-        self._scroll_position = min(available, max(0.0, pixels))
-        self._scroll_target = self._scroll_position
-        self._scroll_canvas.yview_moveto(self._scroll_position / total)
-
-    def _mousewheel(self, event):
-        """Direct, non-animated canvas scroll; one change per wheel event."""
-        canvas = self._scroll_canvas
-        x, y = event.x_root, event.y_root
-        if not (canvas.winfo_rootx() <= x < canvas.winfo_rootx() + canvas.winfo_width()
-                and canvas.winfo_rooty() <= y < canvas.winfo_rooty() + canvas.winfo_height()):
-            return
-        total, available = self._scroll_metrics()
-        if available < 1:
-            return "break"
-        if getattr(event, "num", None) in (4, 5):
-            units = -1.0 if event.num == 4 else 1.0
-        else:
-            units = -getattr(event, "delta", 0) / 120.0
-        if not units:
-            return "break"
-        # Always read the current view, since the scrollbar can be dragged
-        # independently between wheel events. Preserve trackpad fractions.
-        current = canvas.yview()[0] * total
-        self._jump_scroll(current + units * 64.0)
+    def navigate(self, event):
+        reverse = event.state & 1
+        self.focus_index = ((self.focus_index - 1 if self.focus_index >= 0 else -1)
+                            if reverse else self.focus_index + 1) % len(self.targets)
+        self.draw()
         return "break"
 
-    def _start_drag(self, event):
-        if not self._maximized:
-            self._drag_offset = (event.x_root - self.winfo_x(),
-                                 event.y_root - self.winfo_y())
+    def activate(self, event):
+        if self.focus_index >= 0:
+            self.targets[self.focus_index][-1]()
 
-    def _drag(self, event):
-        if self._maximized or self._drag_offset is None:
-            return
-        self.geometry(f"+{event.x_root - self._drag_offset[0]}+"
-                      f"{event.y_root - self._drag_offset[1]}")
+    def hit(self, event):
+        x, y = (event.x-self.ox)/self.scale, (event.y-self.oy)/self.scale
+        return next((i for i, (a,b,w,h,_) in enumerate(self.targets)
+                     if a <= x <= a+w and b <= y <= b+h), -1)
 
-    def _toggle_maximize(self):
-        if self._maximized:
-            self.geometry(self._restore_geometry)
-            self._maximized = False
+    def point(self, event):
+        index = -1 if event.type == tk.EventType.Leave else self.hit(event)
+        if index != self.hover:
+            self.hover = index
+            self.canvas.configure(cursor="hand2" if index >= 0 else "")
+            self.draw()
+
+    def click(self, event):
+        self.focus_index = -1
+        index = self.hit(event)
+        if index >= 0:
+            self.targets[index][-1]()
         else:
-            self._restore_geometry = self.geometry()
-            self.geometry(f"{self.winfo_screenwidth()}x"
-                          f"{self.winfo_screenheight()}+0+0")
-            self._maximized = True
-        self._last_configured_size = None
-        self.after(110, self._round_window)
+            self.draw()
 
-    def _minimize(self):
-        self.overrideredirect(False)
-        self.iconify()
-        self.bind("<Map>", self._restore_after_map, add="+")
+    def toggle(self, name):
+        setattr(self, name, not getattr(self, name))
+        if not self.motion:
+            self.stop_frame()
+        self.draw()
 
-    def _restore_after_map(self, _event):
-        if self.state() == "normal" and self._frameless:
-            self.after(10, lambda: self.overrideredirect(True))
-            self.after(30, self._apply_native_window_icons)
-            self.after(60, self._round_window)
-            self.unbind("<Map>")
+    def conceal(self):
+        self.hidden = True
+        self.draw()
 
-    def _show_on_taskbar(self):
-        if sys.platform != "win32":
+    def preset(self, label):
+        self.length, flags = PRESETS[label]
+        self.groups = dict(zip(CHARACTER_GROUPS, (c == "1" for c in flags)))
+        self.generate()
+
+    def set_length(self, n):
+        if n != self.length:
+            self.length = n
+            self.generate()
+
+    def flip(self, key):
+        if self.groups[key] and sum(self.groups.values()) == 1:
+            self.message("Keep at least one character type.")
             return
-        try:
-            import ctypes
-            user32 = ctypes.windll.user32
-            hwnd = user32.GetParent(self.winfo_id())
-            exstyle = user32.GetWindowLongW(hwnd, -20)
-            user32.SetWindowLongW(hwnd, -20,
-                                 (exstyle & ~0x00000080) | 0x00040000)
-            self._apply_native_window_icons()
-        except (OSError, AttributeError):
-            pass
+        self.groups[key] = not self.groups[key]
+        self.generate()
 
-    def _on_length(self, value):
-        self.length.set(int(round(float(value))))
-        self._update_meter()
+    def stop_frame(self):
+        if self.frame:
+            self.after_cancel(self.frame)
+            self.frame = None
+        self.progress = 1
 
-    def _toggle_visibility(self):
-        self.visible = not self.visible
-        if self._password_animation_id is not None:
-            self.after_cancel(self._password_animation_id)
-            self._password_animation_id = None
-        self.password.set(self._generated_value)
-        self.output.configure(state="normal", show="" if self.visible else "●")
-        self.output.configure(state="readonly")
-        self.eye.configure(text="HIDE" if self.visible else "SHOW")
-
-    def _update_meter(self):
-        chars = [group for name, group in CHARACTER_GROUPS.items()
-                 if self.options[name].get()]
-        pool = sum(map(len, chars))
-        bits = self.length.get() * math.log2(pool) if pool > 1 else 0
-        if bits >= 80:
-            strength, color = "EXCELLENT", P["green"]
-        elif bits >= 60:
-            strength, color = "STRONG", P["purple"]
-        elif bits >= 40:
-            strength, color = "MODERATE", P["yellow"]
+    def generate(self, animate=True):
+        self.password = generate_password(self.length, **self.groups)
+        self.stop_frame()
+        if animate and self.motion:
+            self.progress = 0
+            self.tick()
         else:
-            strength, color = "WEAK", P["red"]
-        self.strength.configure(text=f"{strength}   ·   ~{bits:.0f} bits",
-                                 text_color=color)
-        self.meter.configure(progress_color=color)
-        self._meter_target = min(1.0, bits / 95)
-        if not self._animations_enabled:
-            self._meter_current = self._meter_target
-            self.meter.set(self._meter_current)
-        elif self._meter_animation_id is None:
-            self._animate_meter()
+            self.draw()
+        if animate:
+            self.message("New password ready")
 
-    def _generate(self):
-        try:
-            self._generated_value = generate_password(
-                self.length.get(),
-                **{name: value.get() for name, value in self.options.items()})
-            if self._password_animation_id is not None:
-                self.after_cancel(self._password_animation_id)
-                self._password_animation_id = None
-            if self._animations_enabled and self.visible:
-                self._animate_password(0)
-            else:
-                self.password.set(self._generated_value)
-        except (ValueError, TypeError) as err:
-            self.status.set(str(err))
-            return
-        self._update_meter()
-        self._animate_glow()
-        self.generate_button.configure(text="✓   PASSWORD GENERATED")
-        self.after(1050, self._reset_generate_label)
-        self.status.set("✓  Cryptographically generated locally. Nothing saved.")
+    def tick(self):
+        self.progress = min(1, self.progress + 0.125)
+        self.draw()
+        self.frame = self.after(20, self.tick) if self.progress < 1 else None
 
-    def _copy(self):
-        value = self._generated_value
-        if not value:
-            self.status.set("Generate a password first.")
-            return
-        self.clipboard_clear()
-        self.clipboard_append(value)
-        self.update_idletasks()
-        if self._clear_clipboard_id:
-            self.after_cancel(self._clear_clipboard_id)
-        self._clear_clipboard_id = self.after(
-            30000, lambda: self._clear_clipboard(value))
-        self.status.set("Copied. Clipboard clears in 30 seconds if unchanged.")
-        self.copy_button.configure(text="✓ COPIED", fg_color="#245C53",
-                                   hover_color="#2F7467")
-        self.after(1250, self._reset_copy_label)
+    def message(self, text):
+        if self.notice_timer:
+            self.after_cancel(self.notice_timer)
+        self.notice = text
+        self.notice_timer = self.after(2000, self.message, "") if text else None
+        self.draw()
 
     @staticmethod
-    def _mix_color(start, end, amount):
-        def rgb(h):
-            return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
-        a, b = rgb(start), rgb(end)
-        t = max(0.0, min(1.0, amount))
-        return "#" + "".join(f"{round(x + (y - x) * t):02X}"
-                           for x, y in zip(a, b))
+    def sequence():
+        if sys.platform == "win32":
+            return ctypes.windll.user32.GetClipboardSequenceNumber()
+        return None
 
-    def _animate_password(self, step):
-        """Animated left-to-right reveal; clipboard always uses the real value."""
-        self._password_animation_id = None
-        if not self.winfo_exists():
+    def copy(self):
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(self.password)
+        except tk.TclError:
+            self.message("Clipboard busy. Try again.")
             return
-        value = self._generated_value
-        count = min(step, len(value))
-        self.password.set(value[:count] + "•" * (len(value) - count))
-        if count < len(value) and self._animations_enabled and self.visible:
-            self._password_animation_id = self.after(
-                37, lambda: self._animate_password(step + 1))
+        if self.clip_timer:
+            self.after_cancel(self.clip_timer)
+        self.copied = self.password
+        self.clip_seq = self.sequence()
+        self.seconds = 30
+        self.clip_timer = self.after(1000, self.countdown)
+        self.message("Copied to clipboard")
+
+    def countdown(self):
+        self.clip_timer = None
+        self.seconds -= 1
+        if self.clip_seq != self.sequence():
+            self.seconds = 0
+            self.copied = None
+        elif self.seconds:
+            self.clip_timer = self.after(1000, self.countdown)
         else:
-            self.password.set(value)
+            self.clear_owned()
+        self.draw()
 
-    def _animate_meter(self):
-        self._meter_animation_id = None
-        if not self.winfo_exists():
-            return
-        delta = self._meter_target - self._meter_current
-        self._meter_current += delta * 0.23
-        if abs(delta) < 0.003:
-            self._meter_current = self._meter_target
-        self.meter.set(self._meter_current)
-        if self._meter_current != self._meter_target:
-            self._meter_animation_id = self.after(28, self._animate_meter)
+    def clear_owned(self):
+        try:
+            if self.clip_seq == self.sequence() and self.clipboard_get() == self.copied:
+                self.clipboard_clear()
+                self.message("Clipboard cleared")
+        except tk.TclError:
+            self.message("Check your clipboard")
+        finally:
+            self.copied = None
 
-    def _animate_glow(self):
-        if self._glow_animation_id is not None:
-            self.after_cancel(self._glow_animation_id)
-            self._glow_animation_id = None
-        if not self._animations_enabled:
-            self.password_card.configure(border_color=P["stroke"])
-            return
-        def frame(step):
-            if not self.winfo_exists():
-                return
-            t = math.sin(math.pi * step / 28)
-            self.password_card.configure(
-                border_color=self._mix_color(P["stroke"], P["purple"], t))
-            if step < 28:
-                self._glow_animation_id = self.after(33, lambda: frame(step + 1))
-            else:
-                self._glow_animation_id = None
-        frame(0)
-
-    def _intro(self):
-        if not self._animations_enabled:
-            return
-        self._intro_tick(0)
-
-    def _intro_tick(self, step):
-        self._intro_animation_id = None
-        if not self.winfo_exists() or not self._animations_enabled:
-            return
-        # Gentle welcome highlight; no forced window opacity or flashing.
-        t = math.sin(math.pi * step / 32)
-        self.layout.configure(
-            border_width=0)
-        self.password_card.configure(
-            border_color=self._mix_color(P["stroke"], "#8263C5", t * 0.55))
-        if step < 32:
-            self._intro_animation_id = self.after(
-                35, lambda: self._intro_tick(step + 1))
-        else:
-            self.password_card.configure(border_color=P["stroke"])
-
-    def _pulse_indicator(self):
-        self._indicator_animation_id = None
-        if not self.winfo_exists() or not self._animations_enabled:
-            return
-        # Soft two-second glow: animate only the security indicator color.
-        self._pulse_step = (getattr(self, "_pulse_step", 0) + 1) % 20
-        t = 0.5 + 0.5 * math.sin(2 * math.pi * self._pulse_step / 20)
-        color = self._mix_color("#448B79", P["green"], t)
-        self.indicator.configure(text_color=color)
-        self._indicator_animation_id = self.after(120, self._pulse_indicator)
-
-    def _toggle_motion(self):
-        self._animations_enabled = bool(self.motion_switch.get())
-        if not self._animations_enabled:
-            for name in ("_meter_animation_id", "_intro_animation_id",
-                         "_glow_animation_id", "_indicator_animation_id"):
-                current = getattr(self, name)
-                if current is not None:
-                    self.after_cancel(current)
-                    setattr(self, name, None)
-            self._meter_current = self._meter_target
-            self.meter.set(self._meter_current)
-            self.password_card.configure(border_color=P["stroke"])
-            self.indicator.configure(text_color=P["green"])
-            if self._scroll_animation_id is not None:
-                self.after_cancel(self._scroll_animation_id)
-                self._scroll_animation_id = None
-            self._jump_scroll(self._scroll_position)
-            if self._password_animation_id is not None:
-                self.after_cancel(self._password_animation_id)
-                self._password_animation_id = None
-                self.password.set(self._generated_value)
-            for tween in self._tweens.values():
-                self.after_cancel(tween)
-            self._tweens.clear()
-        else:
-            self._pulse_indicator()
-            self._animate_meter()
-
-    def _reset_copy_label(self):
-        if self.winfo_exists():
-            self.copy_button.configure(text="COPY", fg_color=P["inner"],
-                                       hover_color=P["stroke"])
-
-    def _reset_generate_label(self):
-        if self.winfo_exists():
-            self.generate_button.configure(text="✦   GENERATE PASSWORD")
-
-    def _quit(self):
-        if self._rounding_job is not None:
-            self.after_cancel(self._rounding_job)
-            self._rounding_job = None
-        for tween in list(self._tweens.values()):
-            self.after_cancel(tween)
-        self._tweens.clear()
-        for name in ("_scroll_animation_id", "_password_animation_id",
-                     "_meter_animation_id", "_intro_animation_id",
-                     "_glow_animation_id", "_indicator_animation_id",
-                     "_clear_clipboard_id"):
-            current = getattr(self, name, None)
-            if current is not None:
-                self.after_cancel(current)
+    def close(self):
+        if self.seconds:
+            self.clear_owned()
         self.destroy()
 
-    def _clear_clipboard(self, expected):
-        self._clear_clipboard_id = None
-        try:
-            if self.clipboard_get() == expected:
-                self.clipboard_clear()
-                self.status.set("Clipboard cleared.")
-        except tk.TclError:
-            pass
+    def xy(self, *values):
+        return [v*self.scale + (self.oy if i%2 else self.ox)
+                for i,v in enumerate(values)]
+
+    def box(self, x, y, w, h, color, r=12):
+        points = (x+r,y, x+w-r,y, x+w,y, x+w,y+r, x+w,y+h-r, x+w,y+h,
+                  x+w-r,y+h, x+r,y+h, x,y+h, x,y+h-r, x,y+r, x,y)
+        self.canvas.create_polygon(*self.xy(*points), smooth=True, fill=color)
+
+    def label(self, x, y, text, size, color, bold=False, center=False, mono=False):
+        font = ("Consolas" if mono else "Segoe UI", -round(size*self.scale),
+                "bold" if bold else "normal")
+        self.canvas.create_text(*self.xy(x,y), text=text, font=font, fill=color,
+                                anchor="center" if center else "w")
+
+    def button(self, x, y, w, h, text, action, selected=False, size=15,
+               fill=None, ink=None):
+        i = len(self.targets)
+        self.targets.append((x,y,w,h,action))
+        base = fill or (self.accent if selected else self.tile)
+        color = ink or (self.on if selected else self.text)
+        if i == self.focus_index:
+            self.box(x-3,y-3,w+6,h+6,self.accent,15)
+        if i == self.hover:
+            base = mix(base,color,0.14)
+        self.box(x,y,w,h,base)
+        self.label(x+w/2,y+h/2,text,size,color,True,True)
+
+    def draw(self, event=None):
+        c = self.canvas
+        w,h = c.winfo_width(), c.winfo_height()
+        if w < 10:
+            return
+        self.scale = min(w/960,h/684)
+        self.ox,self.oy = (w-960*self.scale)/2, (h-684*self.scale)/2
+        bg,card,self.tile,line,self.text,muted,self.accent,self.on,green = (
+            LIGHT if self.light else DARK)
+        c.configure(bg=bg)
+        c.delete("all")
+        self.targets = []
+        label,box,button = self.label,self.box,self.button
+        white = "#ffffff"
+        box(32,22,42,42,"#8153ed",14)
+        c.create_arc(*self.xy(46,31,60,49),start=0,extent=180,style="arc",
+                     outline=white,width=3*self.scale)
+        box(42,39,22,16,white,5)
+        box(51,44,4,7,"#8153ed",2)
+        label(86,41,"SecurePass",24,self.text,True)
+        label(235,44,"●   Offline",14,green,True)
+        button(660,24,132,38,"Motion   " + ("On" if self.motion else "Off"),
+               lambda: self.toggle("motion"),size=14)
+        button(804,24,124,38,"Dark mode" if self.light else "Light mode",
+               lambda: self.toggle("light"),size=14)
+
+        # Curves are confined to the right edge of the preview.
+        box(32,86,896,214,"#241b45",24)
+        for i in range(23):
+            points = []
+            for j in range(36):
+                x = 559+j*10
+                y = 169 + i*2 + (18+1.45*i)*math.sin(j/7+i*.095)
+                points.extend((x,y))
+            c.create_line(*self.xy(*points),smooth=True,width=self.scale*1.4,
+                          fill=mix("#342454","#8252cf",i/26))
+        label(62,122,"YOUR PASSWORD",14,"#c6b5ee",True)
+        button(796,106,102,36,"Show" if self.hidden else "Hide",
+               lambda: self.toggle("hidden"),fill="#48376e",ink=white)
+        for i,ch in enumerate(self.password):
+            color = white
+            if not self.hidden:
+                if ch.isdigit():
+                    color = "#65e5cf"
+                elif not ch.isalpha():
+                    color = "#ffc791"
+            label(76+i*29,181, "•" if self.hidden else ch,44,color,True,True,True)
+
+        pool = sum(len(CHARACTER_GROUPS[k]) for k,v in self.groups.items() if v)
+        bits = math.log2(pool)*self.length
+        tone = "#76ebc8" if bits >= 80 else "#ffce85" if bits >= 60 else "#ff98b2"
+        for i in range(10):
+            box(62+i*22,246,18,7,tone if i < bits*self.progress/10 else "#50446c",3)
+        label(62,271,f"Strength estimate   ·   ~{bits:.0f} bits",14,"#d5c9ef")
+        button(512,228,182,50,"↻   Generate",self.generate,
+               size=17,fill="#49376e",ink=white)
+        button(706,228,192,50,"Copy password",self.copy,size=17,
+               fill="#c9afff",ink="#251441")
+
+        box(32,320,436,277,card,22)
+        box(484,320,444,277,card,22)
+        label(56,356,"Quick presets",19,self.text,True)
+        flags = "".join(str(int(v)) for v in self.groups.values())
+        x = 56
+        for (name,config),width in zip(PRESETS.items(),(105,153,114)):
+            button(x,383,width,43,name,lambda n=name: self.preset(n),
+                   config == (self.length,flags),14)
+            x += width+8
+        box(56,451,388,1,line,0)
+        label(56,486,"Password length",19,self.text,True)
+        label(344,486,f"{self.length} characters",14,muted)
+        for n in range(MIN_LENGTH,MAX_LENGTH+1):
+            button(56+(n-MIN_LENGTH)*66,515,58,53,str(n),
+                   lambda value=n: self.set_length(value),self.length==n,18)
+
+        label(508,356,"Character types",19,self.text,True)
+        label(790,357,f"{sum(self.groups.values())} of 4 enabled",14,muted)
+        for i,(key,sample,name) in enumerate(zip(self.groups,("a z","A Z","0 9","# !"),
+                                         ("Lowercase","Uppercase","Numbers","Symbols"))):
+            x,y = 508+(i%2)*206,383+(i//2)*98
+            active = self.groups[key]
+            button(x,y,190,86,"",lambda k=key: self.flip(k),
+                   fill=mix(card,self.accent,.13) if active else self.tile)
+            label(x+16,y+24,sample,19,self.accent if active else muted,True,mono=True)
+            label(x+16,y+58,name,16,self.text,True)
+            box(x+137,y+17,37,21,self.accent if active else muted,10)
+            box(x+(155 if active else 140),y+20,15,15,self.on if active else card,7)
+
+        label(34,623,self.notice or "Ctrl+G   Generate      Ctrl+C   Copy      Ctrl+H   Hide / show",
+              14,self.accent if self.notice else muted,True)
+        label(690,623,f"Clipboard clears in {self.seconds}s" if self.seconds
+              else "Clipboard auto-clear   ·   30s",14,green if self.seconds else muted)
+        box(32,646,896,1,line,0)
+        label(34,665,"Developed By Samieian",13,muted,True)
+        label(825,665,f"Version {VERSION}",13,muted)
 
 
 if __name__ == "__main__":

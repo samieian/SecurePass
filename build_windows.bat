@@ -7,7 +7,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-py -m pip install --upgrade pyinstaller pillow customtkinter==5.2.2
+py -m pip install --upgrade pyinstaller pillow
 if errorlevel 1 (
   echo Failed to install PyInstaller.
   pause
@@ -15,7 +15,7 @@ if errorlevel 1 (
 )
 py make_icon.py
 if errorlevel 1 exit /b 1
-py -m PyInstaller --noconfirm --clean --onefile --windowed --collect-all customtkinter --add-data "SecurePass.ico;." --icon SecurePass.ico --name SecurePass app.py
+py -m PyInstaller --noconfirm --clean --onefile --windowed --add-data "SecurePass.ico;." --icon SecurePass.ico --name SecurePass app.py
 if errorlevel 1 (
   echo Build failed.
   pause

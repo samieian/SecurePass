@@ -1,5 +1,5 @@
 #define AppName "SecurePass"
-#define AppVersion "2.6.6"
+#define AppVersion "3.0.0"
 #define AppPublisher "Samieian"
 #define AppExeName "SecurePass.exe"
 

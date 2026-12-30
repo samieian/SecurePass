@@ -23,7 +23,7 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
       - name: Install PyInstaller
-        run: python -m pip install pyinstaller==6.17.0 pillow customtkinter==5.2.2
+        run: python -m pip install pyinstaller==6.17.0 pillow
       - name: Validate GUI source and imports
         run: |
           python -m py_compile app.py
@@ -31,7 +31,7 @@ jobs:
       - name: Render approved purple app icon
         run: python make_icon.py
       - name: Build console-free executable
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --collect-all customtkinter --add-data "SecurePass.ico;." --icon SecurePass.ico --name SecurePass app.py
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --add-data "SecurePass.ico;." --icon SecurePass.ico --name SecurePass app.py
       - name: Verify executable icon and bundled ICO
         shell: pwsh
         run: |
@@ -90,12 +90,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "securepass-v2.6.6"
+          $tag = "securepass-v3.0.0"
           $asset = "installer-output\SecurePass-Setup.exe"
           gh release view $tag --repo ${{ github.repository }} *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $asset --clobber --repo ${{ github.repository }}
           } else {
-            gh release create $tag $asset --title "SecurePass 2.6.6 — Windows Installer" --notes "Windows installer for SecurePass. Download SecurePass-Setup.exe and double-click to install, create shortcuts, and uninstall via Windows Settings. Runs without Python or a console." --latest=false --target "${{ github.sha }}" --repo ${{ github.repository }}
+            gh release create $tag $asset --title "SecurePass 3.0.0 — Desktop redesign" --notes "New single-screen layout, light and dark themes, instant presets, keyboard controls and a clipboard countdown. Download SecurePass-Setup.exe and double-click to install, create shortcuts, and uninstall via Windows Settings. Runs without Python or a console." --latest --target "${{ github.sha }}" --repo ${{ github.repository }}
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

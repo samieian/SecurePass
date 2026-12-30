@@ -1,31 +1,31 @@
-# SecurePass 🔐
+# SecurePass 3.0
 
-**A private, offline password generator for Windows.**  
-Developed by **Samieian** · Latest release: **2.6.6**
+**Offline password generator for Windows x64** · Developed By [Samieian](https://github.com/samieian)
 
-SecurePass generates cryptographically random passwords without storing or transmitting them. Its animated dark-purple desktop interface features rounded islands, smooth scrolling, a custom title bar, a password-strength estimate, and a branded lock icon.
+[Download the Windows installer](https://github.com/samieian/SecurePass/releases/latest/download/SecurePass-Setup.exe) · [Releases](https://github.com/samieian/SecurePass/releases) · [Builds](https://github.com/samieian/SecurePass/actions)
 
-## Features
-- Scroll stability fix: single mouse-wheel handler with immediate movement, no competing animations
-- Performance improvements: less UI redraw overhead, responsive scrolling, lower CPU usage while animations are enabled
-- Genuinely rounded outer Windows window corners, not only rounded internal cards
-- Dedicated sidebar credit: **Developed By Samieian**
-- Secure randomness using Python's `secrets` module
-- Configurable length: **10–15 characters**
-- Lowercase, uppercase, numbers and special symbols, with at least one of each selected group
-- Instant generation, show/hide, copy to clipboard
-- Clipboard clearing after 30 seconds if still unchanged and the app remains open
-- Inertial scroll, animated strength bar, animated password reveal, colorful interactive controls
-- **Motion** switch for reducing decorative animations
-- Windows installer with Start Menu and desktop shortcut
+## What's new
 
-> **Security:** Passwords are generated locally. Clipboard contents may still be accessible to other applications until cleared. Entropy is an estimate, not a guarantee of account security.
+- A single resizable workspace with native Windows controls and no scrolling.
+- Light and dark themes, optional motion, and color hints for digits and symbols.
+- Choose Standard, Letters + digits, or Digits only. Adjust the length from 10 to 15 and toggle individual character groups. Each change generates a fresh password.
+- A visible 30-second clipboard countdown. Generating another password leaves the previous copy on its original timer.
+- Session-only preferences. No password history or analytics.
 
-## Download
+| Key | Action |
+| --- | --- |
+| Ctrl+G | Generate |
+| Ctrl+C | Copy |
+| Ctrl+H | Show or hide |
+| Esc | Hide |
+| Tab / Shift+Tab | Move focus |
+| Enter / Space | Activate focused control |
 
-Download the latest **SecurePass-Setup.exe** from [Releases](https://github.com/samieian/SecurePass/releases) when the Windows build finishes. The build workflow is visible in [Actions](https://github.com/samieian/SecurePass/actions/workflows/securepass-windows.yml).
+## Privacy
 
-The downloadable installer is not necessarily digitally signed; Windows SmartScreen may show a warning for unrecognized publishers. Don't disable system protections. Code signing requires a trusted Authenticode certificate.
+The generator uses Python's `secrets` module and includes at least one character from each enabled group. The bit estimate uses length and alphabet size, so it can overstate actual entropy. The digits-only preset has a smaller character pool.
+
+SecurePass attempts to clear an unchanged copy after 30 seconds or on normal exit. Other apps and Windows clipboard history may keep copies. The installer may be unsigned. Keep Windows protections enabled.
 
 ## Run from source
 
@@ -44,23 +44,3 @@ py -m unittest discover -s tests -v
 
 To build the installer locally, generate an icon with `py make_icon.py`, use PyInstaller for the EXE, and compile `installer.iss` with Inno Setup 6. The GitHub Actions workflow does this automatically.
 
-## Project structure
-
-```text
-SecurePass/
-├── app.py                       # Animated desktop interface
-├── password_generator.py        # Cryptographically secure generation
-├── make_icon.py                 # Purple padlock icon
-├── SecurePass.pyw               # Windowed Python launcher
-├── installer.iss                # Inno Setup configuration
-├── build_windows.bat            # Local build helper
-├── requirements.txt
-├── tests/test_password_generator.py
-└── .github/workflows/securepass-windows.yml
-```
-
-## Privacy and transparency
-
-This project has no account requirement, analytics or password storage. The project is distributed as source code and built through a public GitHub Actions workflow. Users should check the source, dependencies and build provenance before installing.
-
-**Author:** [Samieian](https://github.com/samieian)
