@@ -8,21 +8,40 @@ class DesktopTests(unittest.TestCase):
         self.app = SecurePassApp()
         self.app.update()
         self.app.motion = False
-        self.addCleanup(self.app.destroy)
+        self.addCleanup(self.cleanup_app)
+
+    def cleanup_app(self):
+        for timer in self.app.tk.call("after", "info"):
+            self.app.after_cancel(timer)
+        self.app.destroy()
 
     def test_layout(self):
         a = self.app
         for geometry in ("680x490", "960x684", "1280x900"):
             a.geometry(geometry)
             a.update()
-            a.toggle("light")
-            self.assertEqual(len(a.targets), 18)
+            a.set_theme("Arctic")
+            self.assertEqual(len(a.targets), 21)
             for item in a.canvas.find_all():
                 if a.canvas.type(item) == "text":
                     x, y, right, bottom = a.canvas.bbox(item)
                     self.assertGreaterEqual(min(x,y),0)
                     self.assertLessEqual(right,a.canvas.winfo_width())
                     self.assertLessEqual(bottom,a.canvas.winfo_height())
+
+    def test_navigation(self):
+        a = self.app
+        for theme in ("Midnight", "Purple", "Black", "Arctic"):
+            a.set_theme(theme)
+            for page, count in (("Appearance",15), ("Shortcuts",11), ("Generator",21)):
+                a.switch_page(page)
+                self.assertEqual(len(a.targets), count)
+                before = len(a.canvas.find_all())
+                a.draw()
+                self.assertEqual(len(a.canvas.find_all()), before)
+        a.switch_page("Shortcuts")
+        a.preset("Standard")
+        self.assertEqual(a.page, "Generator")
 
     def test_presets(self):
         a = self.app
@@ -47,10 +66,12 @@ class DesktopTests(unittest.TestCase):
         a.copy()
         a.generate()
         a.seconds = 1
+        a.after_cancel(a.clip_timer)
         a.countdown()
         self.assertEqual(a.clipboard_clear.call_count,2)
         a.copy()
         a.sequence.return_value = 11
+        a.after_cancel(a.clip_timer)
         a.countdown()
         self.assertEqual(a.clipboard_clear.call_count,3)
         self.assertEqual(a.seconds,0)

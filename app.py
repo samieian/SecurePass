@@ -7,11 +7,19 @@ import tkinter as tk
 
 from password_generator import CHARACTER_GROUPS, MAX_LENGTH, MIN_LENGTH, generate_password
 
-VERSION = "3.0.0"
-DARK = ("#0d0e15", "#171922", "#242634", "#343646", "#f6f6ff", "#a8acbf",
-        "#bda5ff", "#291857", "#65e5bd")
-LIGHT = ("#f1f2fa", "#ffffff", "#eeeef8", "#dcddec", "#1b1930", "#585c74",
-         "#6236c6", "#ffffff", "#047956")
+VERSION = "3.1.0"
+# Surface, sidebar, panel, raised, footer, foreground, muted, accent,
+# on-accent, banner base, ribbon shadow, ribbon highlight.
+THEMES = {
+    "Midnight": ("#0e0e14","#121219","#19191f","#292532","#17171f","#faf9ff",
+                 "#a19caf","#bd9cff","#211533","#211436","#573094","#daaaff"),
+    "Purple": ("#130b21","#1c102d","#271737","#36204b","#23142f","#fff5ff",
+               "#c5acd6","#f1abf3","#30113a","#30123e","#902ba7","#ffb3e9"),
+    "Arctic": ("#f7faff","#e9eff7","#ffffff","#e0eaf5","#f1f5fb","#182a42",
+               "#536881","#1965ad","#ffffff","#102d4a","#236eb3","#98edff"),
+    "Black": ("#000000","#070707","#111111","#202020","#080808","#f5f5f5",
+              "#a6a6a6","#ededed","#101010","#101010","#484848","#eeeeee"),
+}
 PRESETS = {"Standard": (15, "1111"), "Letters + digits": (15, "1110"),
            "Digits only": (10, "0010")}
 
@@ -38,11 +46,13 @@ class SecurePassApp(tk.Tk):
                   self.winfo_screenwidth() / 1040)
         self.geometry(f"{int(960*dpi)}x{int(684*dpi)}")
         self.minsize(680, 490)
-        self.canvas = tk.Canvas(self, bg=DARK[0], highlightthickness=0)
+        self.canvas = tk.Canvas(self, bg=THEMES["Midnight"][0], highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.length = MAX_LENGTH
         self.groups = dict.fromkeys(CHARACTER_GROUPS, True)
-        self.light = self.hidden = False
+        self.hidden = False
+        self.theme = "Midnight"
+        self.page = "Generator"
         self.motion = True
         self.clip_timer = self.notice_timer = self.frame = None
         self.clip_seq = None
@@ -160,6 +170,7 @@ class SecurePassApp(tk.Tk):
         self.draw()
 
     def preset(self, label):
+        self.switch_page("Generator")
         self.length, flags = PRESETS[label]
         self.groups = dict(zip(CHARACTER_GROUPS, (c == "1" for c in flags)))
         self.generate()
@@ -260,7 +271,7 @@ class SecurePassApp(tk.Tk):
     def box(self, x, y, w, h, color, r=12):
         points = (x+r,y, x+w-r,y, x+w,y, x+w,y+r, x+w,y+h-r, x+w,y+h,
                   x+w-r,y+h, x+r,y+h, x,y+h, x,y+h-r, x,y+r, x,y)
-        self.canvas.create_polygon(*self.xy(*points), smooth=True, fill=color)
+        self.canvas.create_polygon(*self.xy(*points), smooth=True, outline="", fill=color)
 
     def label(self, x, y, text, size, color, bold=False, center=False, mono=False):
         font = ("Consolas" if mono else "Segoe UI", -round(size*self.scale),
@@ -269,7 +280,7 @@ class SecurePassApp(tk.Tk):
                                 anchor="center" if center else "w")
 
     def button(self, x, y, w, h, text, action, selected=False, size=15,
-               fill=None, ink=None):
+               fill=None, ink=None, radius=12):
         i = len(self.targets)
         self.targets.append((x,y,w,h,action))
         base = fill or (self.accent if selected else self.tile)
@@ -278,104 +289,159 @@ class SecurePassApp(tk.Tk):
             self.box(x-3,y-3,w+6,h+6,self.accent,15)
         if i == self.hover:
             base = mix(base,color,0.14)
-        self.box(x,y,w,h,base)
+        self.box(x,y,w,h,base,radius)
         self.label(x+w/2,y+h/2,text,size,color,True,True)
+
+    def switch_page(self, page):
+        self.page = page
+        self.focus_index = self.hover = -1
+        self.draw()
+
+    def set_theme(self, theme):
+        self.theme = theme
+        self.draw()
+
+    def banner(self, base, shadow, highlight):
+        # Cache the static artwork across hover events and strength transitions.
+        key = (self.theme, self.scale, self.ox, self.oy)
+        c = self.canvas
+        if getattr(self, "art_key", None) == key:
+            return
+        self.art_key = key
+        c.delete("art")
+        self.box(221,78,714,224,base,28)
+        for layer in range(2):
+            for i in range(50):
+                t = i/49
+                blend = (.12+.88*math.sin(math.pi*t/2)**4)*(1-.35*layer)
+                tint = mix(shadow,highlight,blend)
+                points = []
+                for j in range(56):
+                    u = j/55
+                    x = 602 + u*325
+                    phase = 5.2*u - 1.25*t + layer*1.34
+                    y = 191 + (72-12*layer)*math.sin(phase) + (t-.5)*47
+                    points.extend((x,y))
+                    if 0 < j <= 14:
+                        c.create_line(*self.xy(*points[-4:]),fill=mix(base,tint,j/14),
+                                      width=self.scale*3,capstyle="round")
+                c.create_line(*self.xy(*points[28:]),fill=tint,width=self.scale*3,
+                              smooth=True,splinesteps=2,capstyle="round")
+        c.addtag_all("art")
 
     def draw(self, event=None):
         c = self.canvas
-        w,h = c.winfo_width(), c.winfo_height()
-        if w < 10:
+        w,h = c.winfo_width(),c.winfo_height()
+        if w < 10 or h < 10:
             return
         self.scale = min(w/960,h/684)
-        self.ox,self.oy = (w-960*self.scale)/2, (h-684*self.scale)/2
-        bg,card,self.tile,line,self.text,muted,self.accent,self.on,green = (
-            LIGHT if self.light else DARK)
+        self.ox,self.oy = (w-960*self.scale)/2,(h-684*self.scale)/2
+        (bg,side,card,self.tile,foot,self.text,muted,self.accent,self.on,
+         base,shadow,highlight) = THEMES[self.theme]
         c.configure(bg=bg)
-        c.delete("all")
+        c.delete("!art")
         self.targets = []
         label,box,button = self.label,self.box,self.button
-        white = "#ffffff"
-        box(32,22,42,42,"#8153ed",14)
-        c.create_arc(*self.xy(46,31,60,49),start=0,extent=180,style="arc",
-                     outline=white,width=3*self.scale)
-        box(42,39,22,16,white,5)
-        box(51,44,4,7,"#8153ed",2)
-        label(86,41,"SecurePass",24,self.text,True)
-        label(235,44,"●   Offline",14,green,True)
-        button(660,24,132,38,"Motion   " + ("On" if self.motion else "Off"),
-               lambda: self.toggle("motion"),size=14)
-        button(804,24,124,38,"Dark mode" if self.light else "Light mode",
-               lambda: self.toggle("light"),size=14)
-
-        # Curves are confined to the right edge of the preview.
-        box(32,86,896,214,"#241b45",24)
-        for i in range(23):
-            points = []
-            for j in range(36):
-                x = 559+j*10
-                y = 169 + i*2 + (18+1.45*i)*math.sin(j/7+i*.095)
-                points.extend((x,y))
-            c.create_line(*self.xy(*points),smooth=True,width=self.scale*1.4,
-                          fill=mix("#342454","#8252cf",i/26))
-        label(62,122,"YOUR PASSWORD",14,"#c6b5ee",True)
-        button(796,106,102,36,"Show" if self.hidden else "Hide",
-               lambda: self.toggle("hidden"),fill="#48376e",ink=white)
-        for i,ch in enumerate(self.password):
-            color = white
-            if not self.hidden:
-                if ch.isdigit():
-                    color = "#65e5cf"
-                elif not ch.isalpha():
-                    color = "#ffc791"
-            label(76+i*29,181, "•" if self.hidden else ch,44,color,True,True,True)
-
+        accent,fg = self.accent,self.text
+        active = mix(side,accent,.14)
+        line = mix(bg,fg,.12)
+        self.banner(base,shadow,highlight)
+        box(0,0,196,598,side,0)
+        box(195,0,1,598,line,0)
+        box(20,23,34,34,accent,11)
+        c.create_arc(*self.xy(31,30,43,45),start=0,extent=180,style="arc",
+                     outline=self.on,width=2*self.scale)
+        box(28,37,18,13,self.on,4)
+        box(36,40,2,6,accent,1)
+        label(63,39,"SecurePass",20,fg,True)
+        label(24,95,"B R O W S E",11,muted,True)
+        for i,(name,symbol) in enumerate((("Generator","⌂"),("Appearance","◐"),
+                                          ("Shortcuts","⌨"))):
+            y = 116+46*i
+            current = self.page == name
+            color = accent if current else muted
+            button(12,y,172,41,"",lambda n=name:self.switch_page(n),
+                   fill=active if current else side)
+            label(35,y+20,symbol,21,color,False,True)
+            label(57,y+20,name,15,color,True)
+        box(21,271,154,1,line,0)
+        label(24,302,"P R E S E T S",11,muted,True)
+        flags = "".join(str(int(v)) for v in self.groups.values())
+        for i,(name,config) in enumerate(PRESETS.items()):
+            y = 325+48*i
+            selected = config == (self.length,flags)
+            button(12,y,172,43,"",lambda n=name:self.preset(n),fill=side)
+            box(22,y+5,33,33,active if selected else self.tile,9)
+            label(38,y+21,("✦","Aa","09")[i],15,accent,True,True)
+            label(65,y+21,name,14,accent if selected else muted,True)
+        label(24,548,"On this PC",15,fg,True)
+        label(24,571,"●  Offline generation",13,muted)
+        label(223,39,self.page,23,fg,True)
+        button(667,20,132,38,"Motion  " + ("On" if self.motion else "Off"),
+               lambda:self.toggle("motion"),size=14,fill=card, radius=19)
+        button(810,20,125,38,"●   "+self.theme,
+               lambda:self.switch_page("Appearance"),size=14,fill=active,ink=accent,radius=19)
+        label(250,117,"Y O U R   P A S S W O R D",12,"#eee3ff",True)
+        label(250,166,"•"*self.length if self.hidden else self.password,
+              38,mix("#bcadd0","#ffffff",self.progress),True,mono=True)
         pool = sum(len(CHARACTER_GROUPS[k]) for k,v in self.groups.items() if v)
         bits = math.log2(pool)*self.length
-        tone = "#76ebc8" if bits >= 80 else "#ffce85" if bits >= 60 else "#ff98b2"
-        for i in range(10):
-            box(62+i*22,246,18,7,tone if i < bits*self.progress/10 else "#50446c",3)
-        label(62,271,f"Strength estimate   ·   ~{bits:.0f} bits",14,"#d5c9ef")
-        button(512,228,182,50,"↻   Generate",self.generate,
-               size=17,fill="#49376e",ink=white)
-        button(706,228,192,50,"Copy password",self.copy,size=17,
-               fill="#c9afff",ink="#251441")
+        label(250,207,f"{self.length} characters   ·   ~{bits:.0f} bits estimated",15,"#eee4f9")
+        button(250,236,158,43,"Copy password",self.copy,size=15,
+               fill="#f8f6ff",ink="#24163a",radius=22)
+        button(419,236,89,43,"Show" if self.hidden else "Hide",
+               lambda:self.toggle("hidden"),fill=mix(base,"#ffffff",.16),
+               ink="#ffffff",radius=22)
+        if self.page == "Generator":
+            label(222,343,"Password length",19,fg,True)
+            label(838,343,f"{self.length} characters",14,muted)
+            for n in range(MIN_LENGTH,MAX_LENGTH+1):
+                button(222+(n-MIN_LENGTH)*120,372,111,47,str(n),
+                       lambda value=n:self.set_length(value),self.length==n,17,radius=15)
+            label(222,461,"Character types",19,fg,True)
+            for i,(key,sample,name) in enumerate(zip(self.groups,("a z","A Z","0 9","# !"),
+                                              ("Lowercase","Uppercase","Numbers","Symbols"))):
+                x = 222+i*181
+                enabled = self.groups[key]
+                button(x,488,169,85,"",lambda k=key:self.flip(k),
+                       fill=mix(card,accent,.08) if enabled else card,radius=17)
+                label(x+16,514,sample,20,accent if enabled else muted,True,mono=True)
+                label(x+16,549,name,15,fg,True)
+                box(x+116,504,36,21,accent if enabled else muted,11)
+                box(x+(134 if enabled else 119),507,15,15,self.on if enabled else card,8)
+        elif self.page == "Appearance":
+            label(222,343,"Choose a theme",19,fg,True)
+            for i,(name,palette) in enumerate(THEMES.items()):
+                x = 222+i*181
+                button(x,375,169,170,"",lambda n=name:self.set_theme(n),
+                       fill=accent if name==self.theme else self.tile,radius=18)
+                box(x+3,378,163,164,palette[1],16)
+                box(x+14,390,141,88,palette[9],14)
+                for j in range(3):
+                    box(x+29+32*j,432-9*j,23,31+9*j,palette[(7,10,11)[j]],9)
+                label(x+16,509,name,16,palette[5],True)
+                if name==self.theme:
+                    label(x+133,509,"✓",18,palette[7],True)
+        else:
+            for i,(key,action) in enumerate((("Ctrl + G","Generate password"),
+                    ("Ctrl + C","Copy password"),("Ctrl + H","Show or hide"),
+                    ("Esc","Hide password"),("Tab","Next control"),("Enter","Activate control"))):
+                x,y = 222+(i%2)*361,333+(i//2)*82
+                box(x,y,350,69,card,15)
+                box(x+14,y+15,98,39,self.tile,11)
+                label(x+63,y+34,key,14,accent,True,True)
+                label(x+128,y+34,action,15,fg,True)
 
-        box(32,320,436,277,card,22)
-        box(484,320,444,277,card,22)
-        label(56,356,"Quick presets",19,self.text,True)
-        flags = "".join(str(int(v)) for v in self.groups.values())
-        x = 56
-        for (name,config),width in zip(PRESETS.items(),(105,153,114)):
-            button(x,383,width,43,name,lambda n=name: self.preset(n),
-                   config == (self.length,flags),14)
-            x += width+8
-        box(56,451,388,1,line,0)
-        label(56,486,"Password length",19,self.text,True)
-        label(344,486,f"{self.length} characters",14,muted)
-        for n in range(MIN_LENGTH,MAX_LENGTH+1):
-            button(56+(n-MIN_LENGTH)*66,515,58,53,str(n),
-                   lambda value=n: self.set_length(value),self.length==n,18)
-
-        label(508,356,"Character types",19,self.text,True)
-        label(790,357,f"{sum(self.groups.values())} of 4 enabled",14,muted)
-        for i,(key,sample,name) in enumerate(zip(self.groups,("a z","A Z","0 9","# !"),
-                                         ("Lowercase","Uppercase","Numbers","Symbols"))):
-            x,y = 508+(i%2)*206,383+(i//2)*98
-            active = self.groups[key]
-            button(x,y,190,86,"",lambda k=key: self.flip(k),
-                   fill=mix(card,self.accent,.13) if active else self.tile)
-            label(x+16,y+24,sample,19,self.accent if active else muted,True,mono=True)
-            label(x+16,y+58,name,16,self.text,True)
-            box(x+137,y+17,37,21,self.accent if active else muted,10)
-            box(x+(155 if active else 140),y+20,15,15,self.on if active else card,7)
-
-        label(34,623,self.notice or "Ctrl+G   Generate      Ctrl+C   Copy      Ctrl+H   Hide / show",
-              14,self.accent if self.notice else muted,True)
-        label(690,623,f"Clipboard clears in {self.seconds}s" if self.seconds
-              else "Clipboard auto-clear   ·   30s",14,green if self.seconds else muted)
-        box(32,646,896,1,line,0)
-        label(34,665,"Developed By Samieian",13,muted,True)
-        label(825,665,f"Version {VERSION}",13,muted)
+        box(0,598,960,86,foot,0)
+        box(0,598,960,1,line,0)
+        label(24,630,self.notice or "SecurePass  "+VERSION,15,fg,True)
+        label(24,654,"Developed By Samieian",13,muted)
+        button(393,616,174,50,"↻    Generate",self.generate,True,17,radius=25)
+        label(684,630,f"Clipboard clears in {self.seconds}s" if self.seconds
+              else "Clipboard auto-clear   ·   30s",14,muted)
+        box(684,650,249,6,self.tile,3)
+        if self.seconds:
+            box(684,650,max(6,249*self.seconds/30),6,accent,3)
 
 
 if __name__ == "__main__":

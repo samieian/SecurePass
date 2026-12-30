@@ -1,13 +1,18 @@
-# SecurePass 3.0
+# SecurePass 3.1
 
 **Offline password generator for Windows x64** · Developed By [Samieian](https://github.com/samieian)
 
 [Download the Windows installer](https://github.com/samieian/SecurePass/releases/latest/download/SecurePass-Setup.exe) · [Releases](https://github.com/samieian/SecurePass/releases) · [Builds](https://github.com/samieian/SecurePass/actions)
 
+![SecurePass desktop showing a sample password](preview.png)
+
 ## What's new
 
+- VexPlayer-inspired sidebar, ribbon banner and fixed generation bar.
+- Open Appearance to choose Midnight, Purple, Arctic or Black. Open Shortcuts for the keyboard guide.
+
 - A single resizable workspace with native Windows controls and no scrolling.
-- Light and dark themes, optional motion, and color hints for digits and symbols.
+- Optional motion and a one-click visibility toggle.
 - Choose Standard, Letters + digits, or Digits only. Adjust the length from 10 to 15 and toggle individual character groups. Each change generates a fresh password.
 - A visible 30-second clipboard countdown. Generating another password leaves the previous copy on its original timer.
 - Session-only preferences. No password history or analytics.
